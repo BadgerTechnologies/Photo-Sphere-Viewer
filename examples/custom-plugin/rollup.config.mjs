@@ -1,7 +1,7 @@
 import generatePackageJson from 'rollup-plugin-generate-package-json';
 import postcss from 'rollup-plugin-postcss';
 import { string } from 'rollup-plugin-string';
-import ts from 'rollup-plugin-ts';
+import typescript from '@rollup/plugin-typescript';
 
 export default {
     input: 'src/index.ts',
@@ -22,7 +22,14 @@ export default {
         '@photo-sphere-viewer/core',
     ],
     plugins: [
-        ts(),
+        typescript({
+            filterRoot: '.',
+            compilerOptions: {
+                rootDir: 'src',
+                outDir: 'dist',
+                declarationDir: 'dist',
+            },
+        }),
         postcss({
             extract: 'index.css',
             sourceMap: true,
