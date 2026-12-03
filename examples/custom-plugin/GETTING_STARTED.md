@@ -83,11 +83,11 @@ with `Ctrl+C`.
 
 Choose **Automatic gallery** on the examples page, or open
 `/plugin-auto-gallery.html` on the server. Turn left or right to switch panoramas;
-reverse direction to return, or keep turning to loop through them. The demo uses
-sample images hosted online. Edit the `items` list and `thresholds` in
-[the demo](../plugin-auto-gallery.html) to change the panoramas and switch angles.
-For different thresholds per transition, configure individual rules as shown in
-[README.md](README.md).
+reverse direction to return, or keep turning to loop through them. The default
+[gallery.json](gallery.json) uses sample images hosted online. Edit that JSON to
+use your own images, headings, coverage, and crop metadata; see the JSON format
+and limitations in [README.md](README.md). Local image paths are relative to the
+JSON file. Refresh the demo after editing the JSON.
 
 Build the custom plugin first, and rebuild it after changes; the repository
 watchers do not rebuild this separate example package.

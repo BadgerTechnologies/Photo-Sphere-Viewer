@@ -26,54 +26,31 @@
             import { Viewer } from '@photo-sphere-viewer/core';
             import { GalleryPlugin } from '@photo-sphere-viewer/gallery-plugin';
             import { AutoGalleryPlugin } from './custom-plugin/dist/index.module.js';
+            import { prepareGallery } from './custom-plugin/gallery-config.mjs';
 
-            const baseUrl = 'https://photo-sphere-viewer-data.netlify.app/assets/';
-            const items = [
-                {
-                    id: 'mercantour',
-                    name: 'Mercantour',
-                    panorama: baseUrl + 'sphere.jpg',
-                    thumbnail: baseUrl + 'sphere-small.jpg',
-                },
-                {
-                    id: 'test-sphere',
-                    name: 'Test sphere',
-                    panorama: baseUrl + 'sphere-test.jpg',
-                    thumbnail: baseUrl + 'sphere-test.jpg',
-                },
-                {
-                    id: 'key-biscayne',
-                    name: 'Key Biscayne',
-                    panorama: baseUrl + 'tour/key-biscayne-1.jpg',
-                    thumbnail: baseUrl + 'tour/key-biscayne-1-thumb.jpg',
-                },
-            ];
-            const thresholds = [Math.PI / 2, 3 * Math.PI / 2];
-            const rules = items.length < 2 ? [] : items.flatMap((item, index) => {
-                const next = items[(index + 1) % items.length];
-                const previous = items[(index - 1 + items.length) % items.length];
+            try {
+                const response = await fetch('./custom-plugin/gallery.json');
+                if (!response.ok) {
+                    throw new Error(`Could not load gallery configuration (${response.status}).`);
+                }
 
-                return thresholds.flatMap(yaw => [
-                    { from: item.panorama, to: next.panorama, yaw, direction: 'increasing' },
-                    { from: item.panorama, to: previous.panorama, yaw, direction: 'decreasing' },
-                ]);
-            });
+                const { images, rules } = prepareGallery(await response.json(), response.url);
+                const viewer = new Viewer({
+                    container: 'photosphere',
+                    panorama: images[0].panorama,
+                    panoData: images[0].options.panoData,
+                    sphereCorrection: images[0].options.sphereCorrection,
+                    caption: images[0].options.caption,
+                    plugins: [
+                        GalleryPlugin.withConfig({ visibleOnLoad: true, items: images }),
+                        AutoGalleryPlugin.withConfig({ rules }),
+                    ],
+                });
 
-            const viewer = new Viewer({
-                container: 'photosphere',
-                panorama: items[0].panorama,
-                plugins: [
-                    GalleryPlugin.withConfig({
-                        visibleOnLoad: true,
-                        items,
-                    }),
-                    AutoGalleryPlugin.withConfig({
-                        rules,
-                    }),
-                ],
-            });
-
-            window.viewer = viewer;
+                window.viewer = viewer;
+            } catch (error) {
+                document.getElementById('photosphere').textContent = `Gallery error: ${error.message}`;
+            }
         </script>
     </body>
 </html>

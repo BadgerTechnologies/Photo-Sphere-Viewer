@@ -1,0 +1,53 @@
+{
+  "headingReference": "arbitrary shared zero",
+  "images": [
+    {
+      "id": "mercantour",
+      "name": "Mercantour",
+      "panorama": "https://photo-sphere-viewer-data.netlify.app/assets/sphere.jpg",
+      "thumbnail": "https://photo-sphere-viewer-data.netlify.app/assets/sphere-small.jpg",
+      "headingDegrees": 0,
+      "hfovDegrees": 300,
+      "panoData": {
+        "fullWidth": 6000,
+        "fullHeight": 3000,
+        "croppedWidth": 6000,
+        "croppedHeight": 3000,
+        "croppedX": 0,
+        "croppedY": 0
+      }
+    },
+    {
+      "id": "test-sphere",
+      "name": "Test sphere",
+      "panorama": "https://photo-sphere-viewer-data.netlify.app/assets/sphere-test.jpg",
+      "thumbnail": "https://photo-sphere-viewer-data.netlify.app/assets/sphere-test.jpg",
+      "headingDegrees": 120,
+      "hfovDegrees": 300,
+      "panoData": {
+        "fullWidth": 6000,
+        "fullHeight": 3000,
+        "croppedWidth": 6000,
+        "croppedHeight": 3000,
+        "croppedX": 0,
+        "croppedY": 0
+      }
+    },
+    {
+      "id": "key-biscayne",
+      "name": "Key Biscayne",
+      "panorama": "https://photo-sphere-viewer-data.netlify.app/assets/tour/key-biscayne-1.jpg",
+      "thumbnail": "https://photo-sphere-viewer-data.netlify.app/assets/tour/key-biscayne-1-thumb.jpg",
+      "headingDegrees": 240,
+      "hfovDegrees": 300,
+      "panoData": {
+        "fullWidth": 7296,
+        "fullHeight": 3648,
+        "croppedWidth": 7296,
+        "croppedHeight": 3648,
+        "croppedX": 0,
+        "croppedY": 0
+      }
+    }
+  ]
+}
