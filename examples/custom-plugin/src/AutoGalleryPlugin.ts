@@ -15,8 +15,20 @@ export type AutoGalleryRule = {
     };
 };
 
+export type TransitionPolicy = {
+    hysteresisDegrees: number;
+    horizontalMarginDegrees: number;
+    coveragePolicy: 'horizontal-only' | 'vertical-only' | 'horizontal-and-vertical' | 'allow-gaps';
+    fastPanPolicy: 'block-overshoot' | 'warn-overshoot' | 'allow-overshoot';
+    marginPitchDegrees: number;
+    thresholdMode: 'overlap-center' | 'overlap-edge';
+    fixedZoomMaxFov: number | null;
+    deriveMaxFovFromOverlap: boolean;
+};
+
 export type AutoGalleryConfig = {
     rules: AutoGalleryRule[];
+    transitionPolicy?: Partial<TransitionPolicy>;
 };
 
 export class AutoGalleryPlugin extends AbstractPlugin {
@@ -32,8 +44,21 @@ export class AutoGalleryPlugin extends AbstractPlugin {
         return [AutoGalleryPlugin, config];
     }
 
+    private readonly policy: TransitionPolicy;
+
     constructor(viewer: Viewer, private readonly config: AutoGalleryConfig) {
         super(viewer);
+        this.policy = {
+            hysteresisDegrees: 1,
+            horizontalMarginDegrees: 0,
+            coveragePolicy: 'horizontal-and-vertical',
+            fastPanPolicy: 'allow-overshoot',
+            marginPitchDegrees: 0,
+            thresholdMode: 'overlap-center',
+            fixedZoomMaxFov: null,
+            deriveMaxFovFromOverlap: false,
+            ...config.transitionPolicy,
+        };
     }
 
     override init() {
@@ -81,18 +106,45 @@ export class AutoGalleryPlugin extends AbstractPlugin {
 
                 let targetYaw = candidate.yaw;
                 if (candidate.overlap) {
-                    const { start, end, minPitch, maxPitch } = candidate.overlap;
+                    const { start, end } = candidate.overlap;
+                    const overshot = candidate.direction === 'increasing'
+                        ? yaw > end
+                        : yaw < start;
+                    if (overshot && this.policy.fastPanPolicy === 'block-overshoot') {
+                        return false;
+                    }
+                    if (overshot && this.policy.fastPanPolicy === 'warn-overshoot'
+                        && !this.warned) {
+                        this.warned = true;
+                        this.viewer.notification.show({
+                            id: 'auto-gallery-fast-pan',
+                            content: 'Automatic switch crossed beyond the overlap edge.',
+                            timeout: 5000,
+                        });
+                    }
+                    const { minPitch, maxPitch } = candidate.overlap;
                     const pitch = event.position.pitch;
                     const horizontal = this.viewer.state.hFov * Math.PI / 360;
-                    const vertical = this.viewer.state.vFov * Math.PI / 360;
-                    const radius = Math.atan(Math.hypot(Math.tan(horizontal), Math.tan(vertical)));
+                    const radius = this.viewer.state.vFov * Math.PI / 360;
                     const reachesPole = Math.abs(pitch) + radius >= Math.PI / 2;
-                    const margin = reachesPole ? Math.PI : Math.asin(Math.sin(radius) / Math.cos(pitch));
-                    const padding = Math.PI / 180;
+                    const viewportMargin = reachesPole
+                        ? Math.PI
+                        : Math.asin(Math.sin(horizontal) / Math.cos(pitch));
+                    const fixedHorizontalMargin = this.policy.horizontalMarginDegrees * Math.PI / 180;
+                    const thresholdMargin = viewportMargin + fixedHorizontalMargin;
+                    const pitchMargin = this.policy.marginPitchDegrees * Math.PI / 180;
                     const width = end - start;
                     const positionInOverlap = ((yaw - start) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-                    const safe = !reachesPole && width > 2 * (margin + padding)
-                        && pitch - radius >= minPitch && pitch + radius <= maxPitch;
+
+                    const horizontalSafe = !reachesPole
+                        && width > 2 * fixedHorizontalMargin;
+                    const verticalSafe = !reachesPole
+                        && pitch - radius >= minPitch - pitchMargin
+                        && pitch + radius <= maxPitch + pitchMargin;
+                    const safe = this.policy.coveragePolicy === 'allow-gaps'
+                        || (this.policy.coveragePolicy === 'horizontal-only' && horizontalSafe)
+                        || (this.policy.coveragePolicy === 'vertical-only' && verticalSafe)
+                        || (this.policy.coveragePolicy === 'horizontal-and-vertical' && horizontalSafe && verticalSafe);
 
                     if (!safe) {
                         if (!this.warned && (width <= 0 || positionInOverlap <= width)) {
@@ -106,9 +158,18 @@ export class AutoGalleryPlugin extends AbstractPlugin {
                         return false;
                     }
 
-                    targetYaw = candidate.direction === 'increasing'
-                        ? end - margin - padding
-                        : start + margin + padding;
+                    const hysteresis = this.policy.hysteresisDegrees * Math.PI / 180;
+                    const halfHysteresis = hysteresis / 2;
+                    if (this.policy.thresholdMode === 'overlap-center') {
+                        const midpoint = (start + end) / 2;
+                        targetYaw = candidate.direction === 'increasing'
+                            ? midpoint + halfHysteresis
+                            : midpoint - halfHysteresis;
+                    } else {
+                        targetYaw = candidate.direction === 'increasing'
+                            ? end - thresholdMargin - halfHysteresis
+                            : start + thresholdMargin + halfHysteresis;
+                    }
                     this.warned = false;
                 }
 

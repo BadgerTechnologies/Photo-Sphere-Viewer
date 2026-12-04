@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { prepareGallery } from '../gallery-config.mjs';
+import { overlapToMaxFov, prepareGallery } from '../gallery-config.mjs';
 
 const require = createRequire(import.meta.url);
 const { events } = require('@photo-sphere-viewer/core');
@@ -59,6 +59,42 @@ test('creates circular rules and resolves paths relative to the JSON', () => {
     }
 });
 
+test('derives maximum vertical FOV from overlap', () => {
+    assert.ok(overlapToMaxFov(104.776, 0, 16 / 9) > 60);
+    assert.ok(overlapToMaxFov(104.776, 0, 16 / 9)
+        > overlapToMaxFov(104.776, 10, 16 / 9));
+    assert.throws(() => overlapToMaxFov(0, 0, 16 / 9), /overlap/);
+});
+
+test('returns and validates transition policy', () => {
+    const config = {
+        transitionPolicy: {
+            hysteresisDegrees: 2,
+            horizontalMarginDegrees: 0,
+            fixedZoomMaxFov: null,
+            coveragePolicy: 'horizontal-only',
+            fastPanPolicy: 'allow-overshoot',
+            marginPitchDegrees: 0,
+            thresholdMode: 'overlap-center',
+            deriveMaxFovFromOverlap: false,
+        },
+        images: makeImages([0, 180]),
+    };
+    const gallery = prepareGallery(config, baseUrl);
+    assert.equal(gallery.transitionPolicy.hysteresisDegrees, 2);
+    assert.equal(gallery.transitionPolicy.coveragePolicy, 'horizontal-only');
+    assert.equal(gallery.transitionPolicy.deriveMaxFovFromOverlap, false);
+    assert.ok(gallery.minimumOverlapDegrees > 0);
+
+    const omitted = prepareGallery({ images: makeImages([0, 180]) }, baseUrl);
+    assert.equal(omitted.transitionPolicy.deriveMaxFovFromOverlap, false);
+
+    assert.throws(() => prepareGallery({
+        ...config,
+        transitionPolicy: { ...config.transitionPolicy, coveragePolicy: 'invalid' },
+    }, baseUrl), /coveragePolicy/);
+});
+
 test('accepts one complete panorama without transitions', () => {
     const fullData = {
         fullWidth: 3600, fullHeight: 1800, croppedWidth: 3600,
@@ -96,8 +132,9 @@ test('switches near the edge of a safe overlap with destination panoData', () =>
     plugin.init();
     viewer.dispatchEvent(new events.PanoramaLoadedEvent({ panorama: images[0].panorama }));
 
-    const radius = Math.atan(Math.hypot(Math.tan(Math.PI / 6), Math.tan(Math.PI / 9)));
-    const threshold = rules[0].overlap.end - radius - Math.PI / 180;
+    const midpoint = (rules[0].overlap.start + rules[0].overlap.end) / 2;
+    const halfHysteresis = Math.PI / 360;
+    const threshold = midpoint + halfHysteresis;
     viewer.move(threshold - 0.01);
     assert.equal(viewer.calls.length, 0);
     viewer.move(threshold + 0.005);
@@ -112,8 +149,9 @@ test('switches back at the opposite edge of the overlap', () => {
     const viewer = new FakeViewer();
     const plugin = new AutoGalleryPlugin(viewer, { rules });
     const rule = rules.find(candidate => candidate.from === images[1].panorama && candidate.direction === 'decreasing');
-    const radius = Math.atan(Math.hypot(Math.tan(Math.PI / 6), Math.tan(Math.PI / 9)));
-    const threshold = rule.overlap.start + radius + Math.PI / 180;
+    const midpoint = (rule.overlap.start + rule.overlap.end) / 2;
+    const halfHysteresis = Math.PI / 360;
+    const threshold = midpoint - halfHysteresis;
     viewer.position.yaw = threshold + 0.01;
     plugin.init();
     viewer.dispatchEvent(new events.PanoramaLoadedEvent({ panorama: images[1].panorama }));
@@ -135,11 +173,14 @@ test('does not warn just for entering an overlap', () => {
     plugin.destroy();
 });
 
-test('warns and does not switch when the viewport exceeds overlap', () => {
-    const { images, rules } = prepareGallery({ images: makeImages([0, 120, 240]) }, baseUrl);
+test('warns and does not switch when the horizontal margin exceeds overlap', () => {
+    const { images, rules, transitionPolicy } = prepareGallery({
+        transitionPolicy: { horizontalMarginDegrees: 70 },
+        images: makeImages([0, 120, 240]),
+    }, baseUrl);
     const viewer = new FakeViewer();
     viewer.state = { hFov: 120, vFov: 90 };
-    const plugin = new AutoGalleryPlugin(viewer, { rules });
+    const plugin = new AutoGalleryPlugin(viewer, { rules, transitionPolicy });
     plugin.init();
     viewer.dispatchEvent(new events.PanoramaLoadedEvent({ panorama: images[0].panorama }));
     viewer.move(Math.PI / 3);
@@ -167,8 +208,9 @@ test('switches when a movement skips past the safe part of an overlap', () => {
     const plugin = new AutoGalleryPlugin(viewer, { rules });
     plugin.init();
     viewer.dispatchEvent(new events.PanoramaLoadedEvent({ panorama: images[0].panorama }));
-    const radius = Math.atan(Math.hypot(Math.tan(Math.PI / 6), Math.tan(Math.PI / 9)));
-    const threshold = rules[0].overlap.end - radius - Math.PI / 180;
+    const midpoint = (rules[0].overlap.start + rules[0].overlap.end) / 2;
+    const halfHysteresis = Math.PI / 360;
+    const threshold = midpoint + halfHysteresis;
     viewer.move(threshold + 0.1);
     assert.equal(viewer.calls.length, 1);
     assert.equal(viewer.calls[0].panorama, images[1].panorama);
@@ -181,8 +223,9 @@ test('switches on a fast reverse movement beyond the safe overlap', () => {
     const viewer = new FakeViewer();
     const plugin = new AutoGalleryPlugin(viewer, { rules });
     const rule = rules.find(candidate => candidate.from === images[1].panorama && candidate.direction === 'decreasing');
-    const radius = Math.atan(Math.hypot(Math.tan(Math.PI / 6), Math.tan(Math.PI / 9)));
-    const threshold = rule.overlap.start + radius + Math.PI / 180;
+    const midpoint = (rule.overlap.start + rule.overlap.end) / 2;
+    const halfHysteresis = Math.PI / 360;
+    const threshold = midpoint - halfHysteresis;
     viewer.position.yaw = threshold + 0.01;
     plugin.init();
     viewer.dispatchEvent(new events.PanoramaLoadedEvent({ panorama: images[1].panorama }));

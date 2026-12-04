@@ -10,6 +10,11 @@
         <link rel="stylesheet" href="style.css" />
     </head>
     <body>
+        <input id="gallery-folder" type="file" webkitdirectory directory accept=".json,.png,.jpg,.jpeg" hidden />
+        <div id="heading-overlay" hidden>
+            <span>HEADING</span>
+            <strong id="heading-value">0.0°</strong>
+        </div>
         <div id="photosphere"></div>
 
         <script type="importmap">
@@ -23,34 +28,226 @@
         </script>
 
         <script type="module">
-            import { Viewer } from '@photo-sphere-viewer/core';
+            import { Viewer, events } from '@photo-sphere-viewer/core';
             import { GalleryPlugin } from '@photo-sphere-viewer/gallery-plugin';
             import { AutoGalleryPlugin } from './custom-plugin/dist/index.module.js';
-            import { prepareGallery } from './custom-plugin/gallery-config.mjs';
+            import { overlapToMaxFov, prepareGallery } from './custom-plugin/gallery-config.mjs';
 
-            try {
+            let viewer;
+            let objectUrls = [];
+            let debugEnabled = false;
+
+            function updateHeading() {
+                if (!viewer || !debugEnabled) return;
+
+                const yawDegrees = viewer.getPosition().yaw * 180 / Math.PI;
+                const normalized = ((yawDegrees % 360) + 360) % 360;
+                document.getElementById('heading-value').textContent = `${normalized.toFixed(1)}°`;
+            }
+
+            function showError(error) {
+                if (viewer) {
+                    viewer.notification.show({
+                        content: `Gallery error: ${error.message}`,
+                        timeout: 5000,
+                    });
+                } else {
+                    console.error(error);
+                }
+            }
+
+            function viewerConfig(images, rules, transitionPolicy, minimumOverlapDegrees) {
+                let maxFov;
+                if (transitionPolicy?.fixedZoomMaxFov) {
+                    maxFov = transitionPolicy.fixedZoomMaxFov;
+                } else if (transitionPolicy?.deriveMaxFovFromOverlap
+                    && Number.isFinite(minimumOverlapDegrees)) {
+                    const container = document.getElementById('photosphere');
+                    const aspect = container.clientWidth / Math.max(container.clientHeight, 1);
+                    maxFov = overlapToMaxFov(
+                        minimumOverlapDegrees,
+                        transitionPolicy.horizontalMarginDegrees,
+                        aspect
+                    );
+                }
+                const policyConfig = maxFov ? { maxFov } : {};
+                return {
+                    container: 'photosphere',
+                    panorama: images[0].panorama,
+                    panoData: images[0].options.panoData,
+                    sphereCorrection: images[0].options.sphereCorrection,
+                    ...policyConfig,
+                    defaultYaw: images[0].options.position.yaw,
+                    defaultPitch: images[0].options.position.pitch,
+                    caption: images[0].options.caption,
+                    navbar: [
+                        'zoom',
+                        'move',
+                        'download',
+                        {
+                            id: 'load-gallery',
+                            title: 'Load local gallery folder',
+                            className: 'custom-button gallery-load-button',
+                            content: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5l2 2h11v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M12 10v6m-3-3 3-3 3 3"/></svg>',
+                            onClick: () => {
+                                const input = document.getElementById('gallery-folder');
+                                input.value = '';
+                                input.click();
+                            },
+                        },
+                        {
+                            id: 'debug-heading',
+                            title: 'Toggle heading debug overlay',
+                            className: 'custom-button debug-heading-button',
+                            content: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v3l-4 4v4a6 6 0 0 0 12 0v-4l-4-4V3M6 12H3m18 0h-3M12 11v9M8 7l-2-2m10 2 2-2"/></svg>',
+                            onClick: () => {
+                                debugEnabled = !debugEnabled;
+                                document.getElementById('heading-overlay').hidden = !debugEnabled;
+                                const button = viewer?.navbar.getButton('debug-heading', false);
+                                button?.container.classList.toggle('debug-heading-active', debugEnabled);
+                                if (debugEnabled) updateHeading();
+                            },
+                        },
+                        'gallery',
+                        'caption',
+                        'fullscreen',
+                    ],
+                    plugins: [
+                        GalleryPlugin.withConfig({ visibleOnLoad: true, items: images }),
+                        AutoGalleryPlugin.withConfig({ rules, transitionPolicy }),
+                    ],
+                };
+            }
+
+            async function loadDefaultGallery() {
                 const response = await fetch('./custom-plugin/gallery.json');
                 if (!response.ok) {
                     throw new Error(`Could not load gallery configuration (${response.status}).`);
                 }
 
-                const { images, rules } = prepareGallery(await response.json(), response.url);
-                const viewer = new Viewer({
-                    container: 'photosphere',
-                    panorama: images[0].panorama,
-                    panoData: images[0].options.panoData,
-                    sphereCorrection: images[0].options.sphereCorrection,
-                    caption: images[0].options.caption,
-                    plugins: [
-                        GalleryPlugin.withConfig({ visibleOnLoad: true, items: images }),
-                        AutoGalleryPlugin.withConfig({ rules }),
-                    ],
-                });
-
+                const gallery = prepareGallery(await response.json(), response.url);
+                viewer = new Viewer(viewerConfig(
+                    gallery.images,
+                    gallery.rules,
+                    gallery.transitionPolicy,
+                    gallery.minimumOverlapDegrees
+                ));
+                viewer.addEventListener(events.PositionUpdatedEvent.type, updateHeading);
                 window.viewer = viewer;
+            }
+
+            function folderRelativePath(file) {
+                const parts = file.webkitRelativePath.split('/');
+                parts.shift();
+                return parts.join('/');
+            }
+
+            function normalizeRelativePath(path) {
+                const segments = [];
+                for (const segment of path.replaceAll('\\', '/').split('/')) {
+                    if (!segment || segment === '.') continue;
+                    if (segment === '..') segments.pop();
+                    else segments.push(segment);
+                }
+                return segments.join('/');
+            }
+
+            async function loadUploadedFolder(files) {
+                const folderFiles = Array.from(files);
+                if (folderFiles.length === 0) {
+                    throw new Error('No files were found in the selected folder.');
+                }
+
+                const jsonFiles = folderFiles.filter(file =>
+                    folderRelativePath(file).toLowerCase().endsWith('.json'));
+                const preferredManifest = jsonFiles.find(file =>
+                    folderRelativePath(file).split('/').pop().toLowerCase() === 'gallery.json')
+                    || (jsonFiles.length === 1 ? jsonFiles[0] : undefined);
+
+                if (!preferredManifest) {
+                    throw new Error('Choose a folder containing gallery.json or exactly one JSON file.');
+                }
+
+                const manifestPath = folderRelativePath(preferredManifest);
+                const manifestFolder = manifestPath.includes('/')
+                    ? manifestPath.slice(0, manifestPath.lastIndexOf('/') + 1)
+                    : '';
+                const config = JSON.parse(await preferredManifest.text());
+                const fileUrls = new Map();
+                const newObjectUrls = [];
+
+                for (const file of folderFiles) {
+                    const relativePath = normalizeRelativePath(folderRelativePath(file));
+                    const url = URL.createObjectURL(file);
+                    newObjectUrls.push(url);
+                    fileUrls.set(relativePath, url);
+                }
+
+                let uploadedConfig;
+                try {
+                    uploadedConfig = {
+                        ...config,
+                        images: config.images.map(image => {
+                            const panoramaPath = normalizeRelativePath(
+                                manifestFolder + image.panorama.replaceAll('\\', '/'));
+                            const panorama = fileUrls.get(panoramaPath);
+                            if (!panorama) {
+                                throw new Error(`Missing uploaded image: ${image.panorama}`);
+                            }
+
+                            const uploadedImage = { ...image, panorama };
+                            if (image.thumbnail) {
+                                const thumbnailPath = normalizeRelativePath(
+                                    manifestFolder + image.thumbnail.replaceAll('\\', '/'));
+                                uploadedImage.thumbnail = fileUrls.get(thumbnailPath);
+                                if (!uploadedImage.thumbnail) {
+                                    throw new Error(`Missing uploaded thumbnail: ${image.thumbnail}`);
+                                }
+                            }
+                            return uploadedImage;
+                        }),
+                    };
+                } catch (error) {
+                    newObjectUrls.forEach(URL.revokeObjectURL);
+                    throw error;
+                }
+
+                let gallery;
+                try {
+                    gallery = prepareGallery(uploadedConfig, 'https://local-gallery.invalid/');
+                } catch (error) {
+                    newObjectUrls.forEach(URL.revokeObjectURL);
+                    throw error;
+                }
+
+                if (viewer) viewer.destroy();
+                objectUrls.forEach(URL.revokeObjectURL);
+                objectUrls = newObjectUrls;
+
+                viewer = new Viewer(viewerConfig(
+                    gallery.images,
+                    gallery.rules,
+                    gallery.transitionPolicy,
+                    gallery.minimumOverlapDegrees
+                ));
+                viewer.addEventListener(events.PositionUpdatedEvent.type, updateHeading);
+                window.viewer = viewer;
+            }
+
+            try {
+                await loadDefaultGallery();
             } catch (error) {
+                showError(error);
                 document.getElementById('photosphere').textContent = `Gallery error: ${error.message}`;
             }
+
+            document.getElementById('gallery-folder').addEventListener('change', async event => {
+                try {
+                    await loadUploadedFolder(event.target.files);
+                } catch (error) {
+                    showError(error);
+                }
+            });
         </script>
     </body>
 </html>

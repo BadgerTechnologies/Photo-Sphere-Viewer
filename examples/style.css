@@ -10,6 +10,53 @@ body,
     font-family: "Helvetica", "Arial", sans-serif !important;
 }
 
+#heading-overlay {
+    position: fixed;
+    z-index: 100;
+    top: 12px;
+    right: 12px;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 112px;
+    padding: 7px 10px;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.72);
+    border-radius: 6px;
+    pointer-events: none;
+}
+
+#heading-overlay[hidden] {
+    display: none;
+}
+
+#heading-overlay span {
+    font-size: 11px;
+    font-weight: 700;
+}
+
+#heading-overlay strong {
+    margin-left: auto;
+    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+}
+
+.debug-heading-button.debug-heading-active {
+    background: rgba(255, 255, 255, 0.16);
+    box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.gallery-load-button svg,
+.debug-heading-button svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
 .psv-button.custom-button {
     font-size: 22px;
     line-height: 20px;

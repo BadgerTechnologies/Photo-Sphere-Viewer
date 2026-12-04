@@ -8,7 +8,59 @@ const escapeText = text => text.replace(/[&<>"']/g, character => ({
     '\'': '&#39;',
 })[character]);
 
+export function overlapToMaxFov(minimumOverlapDegrees, horizontalMarginDegrees, aspect) {
+    if (!Number.isFinite(minimumOverlapDegrees) || minimumOverlapDegrees <= 0
+        || !Number.isFinite(horizontalMarginDegrees) || horizontalMarginDegrees < 0
+        || !Number.isFinite(aspect) || aspect <= 0) {
+        throw new Error('The overlap FOV derivation needs a positive overlap, non-negative margin, and positive aspect ratio.');
+    }
+
+    const allowedHorizontalFov = Math.max(1, minimumOverlapDegrees - 2 * horizontalMarginDegrees);
+    const verticalFov = 2 * Math.atan(
+        Math.tan(allowedHorizontalFov * Math.PI / 360) / aspect
+    ) * 180 / Math.PI;
+
+    return Math.min(179, Math.max(30, verticalFov));
+}
+
 export function prepareGallery(config, configUrl) {
+    const transitionPolicy = {
+        hysteresisDegrees: 1,
+        horizontalMarginDegrees: 0,
+        fixedZoomMaxFov: null,
+        coveragePolicy: 'horizontal-and-vertical',
+        fastPanPolicy: 'allow-overshoot',
+        marginPitchDegrees: 0,
+        thresholdMode: 'overlap-center',
+        deriveMaxFovFromOverlap: false,
+        ...config.transitionPolicy,
+    };
+
+    const policyNumbers = ['hysteresisDegrees', 'horizontalMarginDegrees', 'marginPitchDegrees'];
+    if (policyNumbers.some(field => !Number.isFinite(transitionPolicy[field]) || transitionPolicy[field] < 0)
+        || (transitionPolicy.fixedZoomMaxFov !== null
+            && (!Number.isFinite(transitionPolicy.fixedZoomMaxFov)
+                || transitionPolicy.fixedZoomMaxFov <= 0
+                || transitionPolicy.fixedZoomMaxFov >= 180))) {
+        throw new Error('The transition policy needs non-negative numeric margins and a fixed zoom max FOV from 0 to 180 degrees.');
+    }
+    if (!['horizontal-only', 'vertical-only', 'horizontal-and-vertical', 'allow-gaps'].includes(transitionPolicy.coveragePolicy)) {
+        throw new Error('The transition policy has an invalid coveragePolicy.');
+    }
+    if (typeof transitionPolicy.deriveMaxFovFromOverlap !== 'boolean') {
+        throw new Error('The transition policy deriveMaxFovFromOverlap must be a boolean.');
+    }
+    if (!['overlap-center', 'overlap-edge'].includes(transitionPolicy.thresholdMode)) {
+        throw new Error('The transition policy has an invalid thresholdMode.');
+    }
+    if (!['block-overshoot', 'warn-overshoot', 'allow-overshoot'].includes(transitionPolicy.fastPanPolicy)) {
+        throw new Error('The transition policy has an invalid fastPanPolicy.');
+    }
+
+    if (config.headingConvention !== undefined && config.headingConvention !== 'clockwise-increasing') {
+        throw new Error('Heading convention must be clockwise-increasing.');
+    }
+
     if (!Array.isArray(config.images) || config.images.length === 0) {
         throw new Error('The gallery must contain at least one image.');
     }
@@ -69,6 +121,7 @@ export function prepareGallery(config, configUrl) {
                 return { ...data, poseHeading: 0, posePitch: 0, poseRoll: 0 };
             },
             sphereCorrection: { pan: radians(cropCenter - image.headingDegrees), tilt: 0, roll: 0 },
+            position: { yaw: radians(image.headingDegrees), pitch: 0 },
             caption: name,
         };
 
@@ -109,12 +162,13 @@ export function prepareGallery(config, configUrl) {
                     const start = Math.max(image.headingDegrees - image.hfovDegrees / 2, nextHeading - next.hfovDegrees / 2);
                     const end = Math.min(image.headingDegrees + image.hfovDegrees / 2, nextHeading + next.hfovDegrees / 2);
 
+                    const { position, ...automaticOptions } = next.options;
                     return {
                         from: image.panorama,
                         to: next.panorama,
                         direction,
                         yaw: radians((start + end) / 2),
-                        options: { ...next.options, transition: false, showLoader: false },
+                        options: { ...automaticOptions, transition: false, showLoader: false },
                         overlap: {
                             start: radians(start),
                             end: radians(end),
@@ -124,5 +178,11 @@ export function prepareGallery(config, configUrl) {
                     };
                 }));
 
-    return { images, rules };
+    const minimumOverlapDegrees = rules.length
+        ? Math.min(...rules.map(rule => rule.overlap
+            ? (rule.overlap.end - rule.overlap.start) * 180 / Math.PI
+            : 360))
+        : 360;
+
+    return { images, rules, transitionPolicy, minimumOverlapDegrees };
 }
