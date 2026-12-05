@@ -12,8 +12,21 @@
     <body>
         <input id="gallery-folder" type="file" webkitdirectory directory accept=".json,.png,.jpg,.jpeg" hidden />
         <div id="heading-overlay" hidden>
-            <span>HEADING</span>
-            <strong id="heading-value">0.0°</strong>
+            <section class="debug-section">
+                <h2>VIEWER</h2>
+                <div id="debug-viewer" class="debug-readouts"></div>
+            </section>
+            <section class="debug-section">
+                <h2>ADJACENT TRANSITIONS</h2>
+                <div id="debug-threshold-matrix"></div>
+                <div class="debug-sequence-label">CLOCKWISE IMAGE ORDER</div>
+                <div id="debug-image-sequence" class="debug-image-sequence"></div>
+                <div id="debug-overlap-table"></div>
+            </section>
+            <section class="debug-section">
+                <h2>TRANSITION POLICY</h2>
+                <div id="debug-policy" class="debug-readouts"></div>
+            </section>
         </div>
         <div id="photosphere"></div>
 
@@ -36,13 +49,492 @@
             let viewer;
             let objectUrls = [];
             let debugEnabled = false;
+            let activeGallery;
+            let previousDebugYaw;
+            let debugPanDirection;
+            let manualCenterHeading;
+            let debugFitFrame;
+            let debugFrameWidth = 0;
+            let debugFrameViewportWidth = 0;
+            let debugFrameViewportHeight = 0;
+
+            const wrapDegrees = value => ((value % 360) + 360) % 360;
+            const formatDegrees = value => `${value.toFixed(1)}°`;
+            const formatInterval = (start, end, width, includeWidth = true) => {
+                const normalizedStart = wrapDegrees(start);
+                const normalizedEnd = wrapDegrees(end);
+                const wrapsZero = width > 0 && width < 360 && normalizedStart > normalizedEnd;
+                const interval = `${formatDegrees(normalizedStart)} → ${formatDegrees(normalizedEnd)}${wrapsZero ? ' (wraps 0°)' : ''}`;
+                return includeWidth ? `${interval}; ${formatDegrees(width)}` : interval;
+            };
+
+            function renderReadouts(containerId, values) {
+                const container = document.getElementById(containerId);
+                container.replaceChildren(...values.map(([label, value]) => {
+                    const row = document.createElement('div');
+                    row.className = 'debug-readout';
+                    const name = document.createElement('span');
+                    name.textContent = label;
+                    const result = document.createElement('strong');
+                    result.textContent = value;
+                    row.append(name, result);
+                    return row;
+                }));
+            }
+
+            function syncTransitionSettings() {
+                if (!activeGallery) return;
+
+                const policy = activeGallery.transitionPolicy;
+                const maxHysteresis = Math.max(0, activeGallery.minimumOverlapDegrees);
+                const input = document.getElementById('debug-hysteresis');
+                input.value = `${Number(Math.min(policy.hysteresisDegrees, maxHysteresis).toFixed(3))}`;
+                input.disabled = maxHysteresis === 0;
+                input.title = `0 to ${formatDegrees(maxHysteresis)}; capped at the minimum overlap`;
+
+                document.querySelectorAll('[data-threshold-mode]').forEach((button) => {
+                    const active = button.dataset.thresholdMode === policy.thresholdMode;
+                    button.classList.toggle('debug-mode-active', active);
+                    button.setAttribute('aria-pressed', `${active}`);
+                });
+            }
+
+            function applyTransitionSettings(changes) {
+                if (!viewer || !activeGallery) return;
+
+                const maxHysteresis = Math.max(0, activeGallery.minimumOverlapDegrees);
+                const input = document.getElementById('debug-hysteresis');
+                const rawValue = changes.hysteresisDegrees
+                    ?? (input.value.trim() ? Number(input.value.trim().replace(',', '.')) : Number.NaN);
+                if (!Number.isFinite(rawValue)) return;
+                const requestedHysteresis = rawValue;
+                const hysteresisDegrees = Math.min(maxHysteresis, Math.max(0, requestedHysteresis));
+                const thresholdMode = changes.thresholdMode ?? activeGallery.transitionPolicy.thresholdMode;
+
+                try {
+                    const plugin = viewer.getPlugin(AutoGalleryPlugin);
+                    const policy = plugin.updateTransitionPolicy({ thresholdMode, hysteresisDegrees });
+                    activeGallery.transitionPolicy.hysteresisDegrees = policy.hysteresisDegrees;
+                    activeGallery.transitionPolicy.thresholdMode = policy.thresholdMode;
+                    syncTransitionSettings();
+                    updateHeading();
+                    fitDebugOverlay();
+                } catch (error) {
+                    showError(error);
+                    syncTransitionSettings();
+                }
+            }
+
+            function fitDebugOverlay() {
+                const panel = document.getElementById('heading-overlay');
+                if (!debugEnabled || panel.hidden || debugFitFrame) return;
+
+                debugFitFrame = requestAnimationFrame(() => {
+                    debugFitFrame = undefined;
+                    if (!debugEnabled || panel.hidden) return;
+
+                    if (debugFrameViewportWidth !== window.innerWidth
+                        || debugFrameViewportHeight !== window.innerHeight) {
+                        debugFrameWidth = 0;
+                        debugFrameViewportWidth = window.innerWidth;
+                        debugFrameViewportHeight = window.innerHeight;
+                    }
+
+                    panel.style.width = 'fit-content';
+                    let fontSize = 18;
+                    panel.style.fontSize = `${fontSize}px`;
+                    while (panel.scrollHeight > panel.clientHeight && fontSize > 12) {
+                        fontSize = Math.max(12, fontSize - 0.5);
+                        panel.style.fontSize = `${fontSize}px`;
+                    }
+
+                    const maxWidth = window.innerWidth <= 760
+                        ? window.innerWidth - 24
+                        : window.innerWidth / 2;
+                    const naturalWidth = panel.getBoundingClientRect().width;
+                    debugFrameWidth = Math.min(maxWidth, Math.max(debugFrameWidth, naturalWidth));
+                    panel.style.width = `${debugFrameWidth}px`;
+                });
+            }
+
+            function unwrapNear(angle, reference) {
+                return angle + 360 * Math.round((reference - angle) / 360);
+            }
+
+            function getViewportBounds(position) {
+                const horizontalHalf = viewer.state.hFov * Math.PI / 360;
+                const verticalHalf = viewer.state.vFov * Math.PI / 360;
+                const reachesPole = Math.abs(position.pitch) + verticalHalf >= Math.PI / 2;
+                const halfWidth = reachesPole
+                    ? Math.PI
+                    : Math.asin(Math.sin(horizontalHalf) / Math.cos(position.pitch));
+                const heading = wrapDegrees(position.yaw * 180 / Math.PI);
+                const marginDegrees = halfWidth * 180 / Math.PI;
+
+                return {
+                    left: heading - marginDegrees,
+                    right: heading + marginDegrees,
+                    marginDegrees,
+                    reachesPole,
+                };
+            }
+
+            function transitionDiagnostics(rule, position, policy, viewport) {
+                const { start, end } = rule.overlap;
+                const startDegrees = start * 180 / Math.PI;
+                const endDegrees = end * 180 / Math.PI;
+                const heading = wrapDegrees(position.yaw * 180 / Math.PI);
+                const viewportMarginDegrees = viewport.marginDegrees;
+                const fixedMarginDegrees = policy.horizontalMarginDegrees;
+
+                const hysteresis = policy.hysteresisDegrees;
+                const midpoint = (startDegrees + endDegrees) / 2;
+                const edgeMargin = viewportMarginDegrees + fixedMarginDegrees;
+                const centerThreshold = midpoint
+                    + (rule.direction === 'increasing' ? hysteresis / 2 : -hysteresis / 2);
+                const edgeThreshold = rule.direction === 'increasing'
+                    ? endDegrees - edgeMargin - hysteresis / 2
+                    : startDegrees + edgeMargin + hysteresis / 2;
+                const currentUnwrapped = unwrapNear(heading, midpoint);
+                const thresholdReadout = threshold => {
+                    const delta = threshold - currentUnwrapped;
+                    const remaining = rule.direction === 'increasing'
+                        ? delta >= 0
+                            ? `${formatDegrees(delta)} clockwise`
+                            : `${formatDegrees(-delta)} past threshold`
+                        : delta <= 0
+                            ? `${formatDegrees(-delta)} counterclockwise`
+                            : `${formatDegrees(delta)} past threshold`;
+                        return {
+                            heading: formatDegrees(wrapDegrees(threshold)),
+                            remaining,
+                        };
+                };
+                return {
+                    direction: rule.direction,
+                    thresholds: {
+                        center: thresholdReadout(centerThreshold),
+                        edge: thresholdReadout(edgeThreshold),
+                    },
+                };
+            }
+
+            function renderThresholdCell(data, active) {
+                const cell = document.createElement('td');
+                if (active) cell.classList.add('debug-threshold-active');
+                if (!data) {
+                    cell.textContent = '—';
+                    return cell;
+                }
+
+                const heading = document.createElement('strong');
+                heading.textContent = data.heading;
+                const remaining = document.createElement('small');
+                remaining.className = 'debug-threshold-remaining';
+                remaining.textContent = data.remaining;
+                cell.append(heading, remaining);
+                return cell;
+            }
+
+            function renderThresholdMatrix(diagnostics, heading, pitch, activeMode) {
+                const container = document.getElementById('debug-threshold-matrix');
+                container.replaceChildren();
+                if (diagnostics.length === 0) return;
+
+                const byDirection = Object.fromEntries(diagnostics.map(item => [item.direction, item]));
+                const table = document.createElement('table');
+                table.className = 'debug-threshold-matrix';
+                const head = document.createElement('thead');
+                const header = document.createElement('tr');
+                for (const label of ['', 'CCW', 'HEADING / PITCH', 'CW']) {
+                    const cell = document.createElement('th');
+                    cell.scope = 'col';
+                    cell.textContent = label;
+                    header.append(cell);
+                }
+                head.append(header);
+                table.append(head);
+
+                const body = document.createElement('tbody');
+                for (const mode of ['center', 'edge']) {
+                    const row = document.createElement('tr');
+                    const label = document.createElement('th');
+                    label.scope = 'row';
+                    const active = activeMode === `overlap-${mode}`;
+                    label.textContent = `${mode === 'center' ? 'Center' : 'Edge'} (${active ? 'active' : 'inactive'})`;
+                    row.append(label);
+                    row.append(renderThresholdCell(byDirection.decreasing?.thresholds[mode], active));
+
+                    if (mode === 'center') {
+                        const view = document.createElement('td');
+                        view.rowSpan = 2;
+                        const viewHeading = document.createElement('strong');
+                        viewHeading.className = 'debug-current-heading';
+                        viewHeading.textContent = formatDegrees(heading);
+                        const viewPitch = document.createElement('small');
+                        viewPitch.className = 'debug-current-pitch';
+                        viewPitch.textContent = `${formatDegrees(pitch)} pitch`;
+                        view.append(viewHeading, viewPitch);
+                        row.append(view);
+                    }
+
+                    row.append(renderThresholdCell(byDirection.increasing?.thresholds[mode], active));
+                    body.append(row);
+                }
+                table.append(body);
+                container.append(table);
+            }
+
+            function renderImageSequence(currentImage, panDirection) {
+                const container = document.getElementById('debug-image-sequence');
+                container.replaceChildren();
+                const images = [...activeGallery.images, activeGallery.images[0]];
+                const currentIndex = activeGallery.images.findIndex(
+                    image => image.panorama === currentImage.panorama
+                );
+                const imageCount = activeGallery.images.length;
+                const approachingIndex = currentIndex < 0 || !panDirection
+                    ? -1
+                    : panDirection === 'increasing'
+                        ? currentIndex + 1
+                        : currentIndex === 0
+                            ? imageCount - 1
+                            : currentIndex - 1;
+
+                images.forEach((image, index) => {
+                    const item = document.createElement('div');
+                    item.className = 'debug-sequence-item';
+                    const isCurrentImage = index === currentIndex
+                        || (currentIndex === 0 && index === images.length - 1);
+                    if (isCurrentImage) {
+                        item.classList.add('debug-sequence-item--current');
+                    }
+                    if (index === approachingIndex) {
+                        item.classList.add('debug-sequence-item--approaching');
+                    }
+
+                    const name = document.createElement('strong');
+                    name.textContent = image.id;
+                    item.title = `${image.id} (${formatDegrees(image.headingDegrees)})`;
+                    const heading = document.createElement('small');
+                    heading.textContent = formatDegrees(image.headingDegrees);
+                    item.append(name, heading);
+                    container.append(item);
+
+                    if (index === images.length - 1) return;
+                    const arrow = document.createElement('span');
+                    arrow.className = 'debug-sequence-arrow';
+                    arrow.setAttribute('aria-hidden', 'true');
+                    arrow.textContent = '→';
+                    if ((panDirection === 'increasing' && index === currentIndex)
+                        || (panDirection === 'decreasing' && (index + 1) % activeGallery.images.length === currentIndex)) {
+                        arrow.classList.add('debug-sequence-arrow--approaching');
+                    }
+                    container.append(arrow);
+                });
+            }
+
+            function renderOverlapTable(currentImage, panDirection) {
+                const container = document.getElementById('debug-overlap-table');
+                const increasingRules = activeGallery.rules.filter(rule =>
+                    rule.direction === 'increasing' && rule.overlap);
+                if (increasingRules.length === 0) {
+                    container.replaceChildren();
+                    return;
+                }
+
+                const table = document.createElement('table');
+                table.className = 'debug-overlap-table';
+                const head = document.createElement('thead');
+                const header = document.createElement('tr');
+                for (const label of ['Adjacent pair (CW)', 'Shared interval', 'Span', 'Center']) {
+                    const cell = document.createElement('th');
+                    cell.scope = 'col';
+                    cell.textContent = label;
+                    header.append(cell);
+                }
+                head.append(header);
+                table.append(head);
+
+                const body = document.createElement('tbody');
+                for (const rule of increasingRules) {
+                    const fromImage = activeGallery.images.find(image => image.panorama === rule.from);
+                    const toImage = activeGallery.images.find(image => image.panorama === rule.to);
+                    const row = document.createElement('tr');
+                    if (fromImage?.panorama === currentImage.panorama
+                        || toImage?.panorama === currentImage.panorama) {
+                        row.classList.add('debug-overlap-row--adjacent');
+                    }
+                    const approaching = panDirection === 'increasing'
+                        ? fromImage?.panorama === currentImage.panorama
+                        : panDirection === 'decreasing'
+                            ? toImage?.panorama === currentImage.panorama
+                            : false;
+                    if (approaching) row.classList.add('debug-overlap-row--approaching');
+
+                    const start = rule.overlap.start * 180 / Math.PI;
+                    const end = rule.overlap.end * 180 / Math.PI;
+                    const width = end - start;
+                    const center = wrapDegrees((start + end) / 2);
+                    const pair = document.createElement('th');
+                    pair.scope = 'row';
+                    const source = document.createElement('span');
+                    source.className = 'debug-overlap-pair-line';
+                    source.textContent = `${fromImage?.id || 'Unknown'} (${formatDegrees(fromImage?.headingDegrees || 0)})`;
+                    source.title = source.textContent;
+                    const destination = document.createElement('span');
+                    destination.className = 'debug-overlap-pair-line';
+                    destination.textContent = `→ ${toImage?.id || 'Unknown'} (${formatDegrees(toImage?.headingDegrees || 0)})`;
+                    destination.title = destination.textContent;
+                    pair.append(source, destination);
+                    row.append(pair);
+
+                    const interval = document.createElement('td');
+                    interval.textContent = formatInterval(start, end, width, false);
+                    row.append(interval);
+
+                    const span = document.createElement('td');
+                    span.textContent = formatDegrees(width);
+                    row.append(span);
+
+                    const centerCell = document.createElement('td');
+                    centerCell.textContent = formatDegrees(center);
+                    row.append(centerCell);
+                    body.append(row);
+                }
+                table.append(body);
+                container.replaceChildren(table);
+            }
+
+            function handleDebugPosition(event) {
+                const yaw = event.position.yaw;
+                if (manualCenterHeading !== undefined) {
+                    let centerDelta = yaw - manualCenterHeading;
+                    while (centerDelta > Math.PI) centerDelta -= 2 * Math.PI;
+                    while (centerDelta < -Math.PI) centerDelta += 2 * Math.PI;
+                    manualCenterHeading = undefined;
+                    debugPanDirection = undefined;
+                    if (Math.abs(centerDelta) <= 0.0001) {
+                        previousDebugYaw = yaw;
+                        updateHeading();
+                        return;
+                    }
+                }
+                if (previousDebugYaw !== undefined) {
+                    let delta = yaw - previousDebugYaw;
+                    while (delta > Math.PI) delta -= 2 * Math.PI;
+                    while (delta < -Math.PI) delta += 2 * Math.PI;
+                    if (Math.abs(delta) > 0.0001) {
+                        debugPanDirection = delta > 0 ? 'increasing' : 'decreasing';
+                    }
+                }
+                previousDebugYaw = yaw;
+                updateHeading();
+            }
+
+            function handleDebugPanoramaLoaded() {
+                requestAnimationFrame(() => {
+                    if (!viewer) return;
+                    previousDebugYaw = viewer.getPosition().yaw;
+                    updateHeading();
+                });
+            }
+
+            function handleDebugPanoramaError() {
+                manualCenterHeading = undefined;
+                previousDebugYaw = viewer?.getPosition().yaw;
+                debugPanDirection = undefined;
+                updateHeading();
+            }
 
             function updateHeading() {
                 if (!viewer || !debugEnabled) return;
+                const position = viewer.getPosition();
+                const heading = wrapDegrees(position.yaw * 180 / Math.PI);
+                const viewport = getViewportBounds(position);
 
-                const yawDegrees = viewer.getPosition().yaw * 180 / Math.PI;
-                const normalized = ((yawDegrees % 360) + 360) % 360;
-                document.getElementById('heading-value').textContent = `${normalized.toFixed(1)}°`;
+                const panorama = viewer.config.panorama || viewer.state.textureData?.panorama;
+                const currentImage = activeGallery?.images.find(image => image.panorama === panorama);
+                const policy = activeGallery?.transitionPolicy;
+                if (currentImage) {
+                    renderImageSequence(currentImage, debugPanDirection);
+                    renderOverlapTable(currentImage, debugPanDirection);
+                }
+                renderReadouts('debug-viewer', [
+                    ['Image', currentImage?.name || currentImage?.id || 'Loading'],
+                    ['Zoom', `${viewer.getZoomLevel()}%`],
+                    ['Viewport FOV', `${formatDegrees(viewer.state.hFov)} H / ${formatDegrees(viewer.state.vFov)} V`],
+                    ['Viewport', formatInterval(viewport.left, viewport.right, viewport.right - viewport.left)],
+                    ['Heading / Pitch', `${formatDegrees(heading)} / ${formatDegrees(position.pitch * 180 / Math.PI)}`],
+                ]);
+
+                if (!policy || !currentImage) {
+                    renderReadouts('debug-policy', []);
+                    fitDebugOverlay();
+                    return;
+                }
+
+                renderReadouts('debug-policy', [
+                    ['Threshold mode', policy.thresholdMode],
+                    ['Coverage policy', policy.coveragePolicy],
+                    ['Hysteresis', formatDegrees(policy.hysteresisDegrees)],
+                    ['Horizontal margin', formatDegrees(policy.horizontalMarginDegrees)],
+                    ['Fast pan', policy.fastPanPolicy],
+                    ['Max zoom-out FOV', `${formatDegrees(viewer.config.maxFov)} vertical`],
+                ]);
+
+                const rules = activeGallery.rules.filter(rule => rule.from === panorama && rule.overlap);
+                if (rules.length === 0) {
+                    document.getElementById('debug-threshold-matrix').replaceChildren();
+                    fitDebugOverlay();
+                    return;
+                }
+
+                const diagnostics = rules.map(rule => transitionDiagnostics(rule, position, policy, viewport));
+                renderThresholdMatrix(
+                    diagnostics,
+                    heading,
+                    position.pitch * 180 / Math.PI,
+                    policy.thresholdMode
+                );
+                fitDebugOverlay();
+            }
+
+            function observeViewer() {
+                previousDebugYaw = undefined;
+                debugPanDirection = undefined;
+                debugFrameWidth = 0;
+                debugFrameViewportWidth = window.innerWidth;
+                debugFrameViewportHeight = window.innerHeight;
+                const debugButton = viewer.navbar.getButton('debug-heading', false);
+                debugButton?.container.classList.toggle('debug-heading-active', debugEnabled);
+                const controlsButton = viewer.navbar.getButton('debug-controls', false);
+                if (debugEnabled) {
+                    controlsButton?.show();
+                    syncTransitionSettings();
+                } else {
+                    controlsButton?.hide();
+                }
+                viewer.container.querySelectorAll('[data-threshold-mode]').forEach((button) => {
+                    button.addEventListener('click', (event) => {
+                        event.stopPropagation();
+                        applyTransitionSettings({ thresholdMode: button.dataset.thresholdMode });
+                    });
+                });
+                const hysteresisInput = viewer.container.querySelector('#debug-hysteresis');
+                hysteresisInput?.addEventListener('input', () => {
+                    applyTransitionSettings({});
+                });
+                for (const eventType of [
+                    events.ZoomUpdatedEvent.type,
+                    events.SizeUpdatedEvent.type,
+                    events.PanoramaLoadEvent.type,
+                ]) {
+                    viewer.addEventListener(eventType, updateHeading);
+                }
+                viewer.addEventListener(events.PositionUpdatedEvent.type, handleDebugPosition);
+                viewer.addEventListener(events.PanoramaLoadedEvent.type, handleDebugPanoramaLoaded);
+                viewer.addEventListener(events.PanoramaErrorEvent.type, handleDebugPanoramaError);
             }
 
             function showError(error) {
@@ -97,7 +589,7 @@
                         },
                         {
                             id: 'debug-heading',
-                            title: 'Toggle heading debug overlay',
+                            title: 'Toggle gallery transition diagnostics',
                             className: 'custom-button debug-heading-button',
                             content: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v3l-4 4v4a6 6 0 0 0 12 0v-4l-4-4V3M6 12H3m18 0h-3M12 11v9M8 7l-2-2m10 2 2-2"/></svg>',
                             onClick: () => {
@@ -105,10 +597,25 @@
                                 document.getElementById('heading-overlay').hidden = !debugEnabled;
                                 const button = viewer?.navbar.getButton('debug-heading', false);
                                 button?.container.classList.toggle('debug-heading-active', debugEnabled);
-                                if (debugEnabled) updateHeading();
+                                const controlsButton = viewer?.navbar.getButton('debug-controls', false);
+                                if (debugEnabled) {
+                                    controlsButton?.show();
+                                    syncTransitionSettings();
+                                    updateHeading();
+                                } else {
+                                    controlsButton?.hide();
+                                }
                             },
                         },
                         'gallery',
+                        {
+                            id: 'debug-controls',
+                            title: 'Live transition controls',
+                            className: 'custom-button debug-live-controls',
+                            content: '<div class="debug-controls-inline"><div class="debug-mode-control" role="group" aria-label="Transition threshold mode"><button type="button" data-threshold-mode="overlap-center" aria-pressed="true">Center</button><button type="button" data-threshold-mode="overlap-edge" aria-pressed="false">Edge</button></div><label class="debug-hysteresis-control" for="debug-hysteresis"><span>Hys</span><input id="debug-hysteresis" type="text" inputmode="decimal" maxlength="10" autocomplete="off" aria-label="Hysteresis in degrees" /><span>°</span></label></div>',
+                            visible: false,
+                            collapsable: false,
+                        },
                         'caption',
                         'fullscreen',
                     ],
@@ -126,13 +633,14 @@
                 }
 
                 const gallery = prepareGallery(await response.json(), response.url);
+                activeGallery = gallery;
                 viewer = new Viewer(viewerConfig(
                     gallery.images,
                     gallery.rules,
                     gallery.transitionPolicy,
                     gallery.minimumOverlapDegrees
                 ));
-                viewer.addEventListener(events.PositionUpdatedEvent.type, updateHeading);
+                observeViewer();
                 window.viewer = viewer;
             }
 
@@ -224,13 +732,14 @@
                 objectUrls.forEach(URL.revokeObjectURL);
                 objectUrls = newObjectUrls;
 
+                activeGallery = gallery;
                 viewer = new Viewer(viewerConfig(
                     gallery.images,
                     gallery.rules,
                     gallery.transitionPolicy,
                     gallery.minimumOverlapDegrees
                 ));
-                viewer.addEventListener(events.PositionUpdatedEvent.type, updateHeading);
+                observeViewer();
                 window.viewer = viewer;
             }
 
@@ -248,6 +757,23 @@
                     showError(error);
                 }
             });
+
+            document.getElementById('photosphere').addEventListener('click', event => {
+                const item = event.target instanceof Element
+                    ? event.target.closest('.psv-gallery-item')
+                    : null;
+                const selectedImage = activeGallery?.images.find(
+                    image => image.id === item?.dataset.psvGalleryItem
+                );
+                const displayedPanorama = viewer?.state.textureData?.panorama;
+                if (selectedImage && selectedImage.panorama !== displayedPanorama) {
+                    manualCenterHeading = selectedImage.options.position.yaw;
+                    previousDebugYaw = viewer?.getPosition().yaw;
+                    debugPanDirection = undefined;
+                    updateHeading();
+                }
+            });
+
         </script>
     </body>
 </html>

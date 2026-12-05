@@ -61,6 +61,32 @@ export class AutoGalleryPlugin extends AbstractPlugin {
         };
     }
 
+    updateTransitionPolicy(
+        options: Partial<Pick<TransitionPolicy, 'hysteresisDegrees' | 'thresholdMode'>>,
+    ): TransitionPolicy {
+        const validatedOptions = { ...options };
+        if (options.thresholdMode !== undefined
+            && !['overlap-center', 'overlap-edge'].includes(options.thresholdMode)) {
+            throw new Error('The transition threshold mode is invalid.');
+        }
+
+        if (options.hysteresisDegrees !== undefined) {
+            const overlapWidths = this.config.rules
+                .filter(rule => rule.overlap)
+                .map(rule => (rule.overlap.end - rule.overlap.start) * 180 / Math.PI);
+            const maximum = overlapWidths.length ? Math.max(0, Math.min(...overlapWidths)) : 360;
+            if (!Number.isFinite(options.hysteresisDegrees)
+                || options.hysteresisDegrees < 0
+                || options.hysteresisDegrees > maximum + 0.000001) {
+                throw new Error(`Hysteresis must be from 0 to ${maximum.toFixed(1)} degrees for this gallery.`);
+            }
+            validatedOptions.hysteresisDegrees = Math.min(options.hysteresisDegrees, maximum);
+        }
+
+        Object.assign(this.policy, validatedOptions);
+        return { ...this.policy };
+    }
+
     override init() {
         super.init();
         this.viewer.addEventListener(events.PanoramaLoadEvent.type, this);

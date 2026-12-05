@@ -95,6 +95,21 @@ test('returns and validates transition policy', () => {
     }, baseUrl), /coveragePolicy/);
 });
 
+test('updates runtime threshold settings within the minimum overlap', () => {
+    const { rules } = prepareGallery({ images: makeImages([0, 120, 240]) }, baseUrl);
+    const plugin = new AutoGalleryPlugin(new FakeViewer(), { rules });
+    const updated = plugin.updateTransitionPolicy({
+        thresholdMode: 'overlap-edge',
+        hysteresisDegrees: 10,
+    });
+
+    assert.equal(updated.thresholdMode, 'overlap-edge');
+    assert.equal(updated.hysteresisDegrees, 10);
+    assert.ok(Math.abs(plugin.updateTransitionPolicy({ hysteresisDegrees: 120 }).hysteresisDegrees - 120) < 0.000001);
+    assert.throws(() => plugin.updateTransitionPolicy({ hysteresisDegrees: 121 }), /0 to 120\.0 degrees/);
+    assert.throws(() => plugin.updateTransitionPolicy({ thresholdMode: 'invalid' }), /threshold mode/);
+});
+
 test('accepts one complete panorama without transitions', () => {
     const fullData = {
         fullWidth: 3600, fullHeight: 1800, croppedWidth: 3600,

@@ -15,30 +15,316 @@ body,
     z-index: 100;
     top: 12px;
     right: 12px;
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    min-width: 112px;
-    padding: 7px 10px;
+    box-sizing: border-box;
+    width: fit-content;
+    min-width: min(360px, calc(100vw - 24px));
+    max-width: 50vw;
+    max-height: calc(100vh - 24px);
+    overflow: auto;
+    padding: 10px 12px;
     color: #fff;
     background: rgba(0, 0, 0, 0.72);
     border-radius: 6px;
     pointer-events: none;
+    font-size: 18px;
+}
+
+@media (max-width: 760px) {
+    #heading-overlay {
+        max-width: calc(100vw - 24px);
+    }
 }
 
 #heading-overlay[hidden] {
     display: none;
 }
 
-#heading-overlay span {
-    font-size: 11px;
+#heading-overlay h2 {
+    margin: 0;
+    padding-bottom: 5px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.24);
+    font-size: max(10px, 0.75em);
     font-weight: 700;
 }
 
-#heading-overlay strong {
-    margin-left: auto;
-    font-size: 16px;
+.debug-section {
+    padding-top: 8px;
+}
+
+.debug-sequence-label {
+    margin: 7px 0 3px;
+    color: rgba(255, 255, 255, 0.72);
+    font-size: max(9px, 0.6em);
+    font-weight: 700;
+}
+
+.debug-image-sequence {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    overflow: hidden;
+    padding: 3px 0 6px;
+}
+
+.debug-sequence-item {
+    display: grid;
+    flex: 1 1 0;
+    min-width: 0;
+    gap: 1px;
+    padding: 3px 2px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 3px;
+    text-align: center;
+    font-size: 1em;
+}
+
+.debug-sequence-item strong,
+.debug-sequence-item small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.debug-sequence-item strong {
+    font-size: clamp(10px, 0.75em, 12px);
+    font-weight: 500;
+}
+
+.debug-sequence-item--current strong {
+    font-weight: 800;
+}
+
+.debug-sequence-item small {
+    color: rgba(255, 255, 255, 0.72);
     font-variant-numeric: tabular-nums;
+    font-size: 10px;
+}
+
+.debug-sequence-item--current {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.65);
+}
+
+.debug-sequence-item--approaching {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.5);
+}
+
+.debug-sequence-arrow {
+    flex: 0 0 8px;
+    text-align: center;
+    color: rgba(255, 255, 255, 0.6);
+    font-size: 10px;
+}
+
+.debug-sequence-arrow--approaching {
+    color: #fff;
+    font-weight: 700;
+}
+
+.debug-readouts {
+    display: grid;
+    gap: 3px;
+}
+
+.debug-readout {
+    display: grid;
+    grid-template-columns: minmax(100px, 0.8fr) minmax(0, 1.5fr);
+    gap: 8px;
+    align-items: baseline;
+}
+
+.debug-readout span {
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.debug-readout strong {
+    min-width: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+
+.debug-live-controls {
+    flex: 0 0 auto;
+    margin-left: 8px;
+}
+
+.debug-mode-control {
+    display: inline-flex;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.debug-mode-control button {
+    padding: 3px 7px;
+    border: 0;
+    color: #fff;
+    background: transparent;
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+.debug-mode-control button + button {
+    border-left: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.debug-mode-control button.debug-mode-active {
+    background: rgba(255, 255, 255, 0.2);
+    font-weight: 700;
+}
+
+.debug-controls-inline,
+.debug-hysteresis-control {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.debug-controls-inline {
+    height: 100%;
+    padding: 0 6px;
+    white-space: nowrap;
+    pointer-events: auto;
+}
+
+.debug-hysteresis-control input {
+    box-sizing: border-box;
+    width: 68px;
+    padding: 3px 5px;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    border-radius: 3px;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.5);
+    font: inherit;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    pointer-events: auto;
+}
+
+.debug-threshold-matrix {
+    width: max-content;
+    min-width: 100%;
+    max-width: 100%;
+    margin: 7px 0;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: max(11px, 0.85em);
+}
+
+.debug-threshold-matrix th,
+.debug-threshold-matrix td {
+    padding: 5px 3px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+    text-align: center;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+}
+
+.debug-threshold-matrix thead th {
+    color: rgba(255, 255, 255, 0.72);
+    font-size: max(9px, 0.65em);
+}
+
+.debug-threshold-matrix tbody th {
+    text-align: left;
+}
+
+.debug-threshold-matrix td.debug-threshold-active {
+    background: rgba(255, 255, 255, 0.16);
+    font-weight: 700;
+}
+
+.debug-threshold-matrix td strong,
+.debug-threshold-matrix td small {
+    display: block;
+    font-variant-numeric: tabular-nums;
+}
+
+.debug-threshold-matrix td small {
+    margin-top: 2px;
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.debug-threshold-matrix td .debug-threshold-remaining {
+    min-height: 2.4em;
+    line-height: 1.2;
+}
+
+.debug-threshold-matrix td .debug-current-heading {
+    font-size: 1.2em;
+    font-weight: 800;
+    line-height: 1.1;
+}
+
+.debug-threshold-matrix td .debug-current-pitch {
+    font-size: max(10px, 0.85em);
+}
+
+.debug-overlap-table {
+    width: max-content;
+    min-width: 100%;
+    max-width: 100%;
+    margin: 2px 0 7px;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: max(11px, 0.8em);
+    font-variant-numeric: tabular-nums;
+}
+
+.debug-overlap-table th,
+.debug-overlap-table td {
+    padding: 4px 3px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.debug-overlap-table thead th {
+    color: rgba(255, 255, 255, 0.72);
+    font-size: max(9px, 0.65em);
+}
+
+.debug-overlap-table tr.debug-overlap-row--adjacent {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.debug-overlap-table tr.debug-overlap-row--approaching {
+    background: rgba(255, 255, 255, 0.22);
+    font-weight: 700;
+}
+
+.debug-overlap-pair-line {
+    display: block;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.debug-overlap-pair-line + .debug-overlap-pair-line {
+    color: rgba(255, 255, 255, 0.78);
+}
+
+.debug-overlap-table th:first-child {
+    width: 42%;
+}
+
+.debug-overlap-table th:nth-child(2) {
+    width: 32%;
+}
+
+.debug-overlap-table th:nth-child(3) {
+    width: 15%;
+}
+
+.debug-overlap-table th:nth-child(4) {
+    width: 18%;
 }
 
 .debug-heading-button.debug-heading-active {
@@ -47,7 +333,8 @@ body,
 }
 
 .gallery-load-button svg,
-.debug-heading-button svg {
+.debug-heading-button svg,
+.debug-live-controls svg {
     width: 20px;
     height: 20px;
     fill: none;
