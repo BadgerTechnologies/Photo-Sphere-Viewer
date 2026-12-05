@@ -18,140 +18,14 @@ passes its image metadata and calculated rules to `AutoGalleryPlugin`. The
 plugin itself does not fetch the JSON, so another application can supply its
 own data. See [GETTING_STARTED.md](GETTING_STARTED.md) for running the demo.
 
-### JSON format
+### Manifest schema
 
-The file contains a `headingReference` label and an `images` array. The first
-image is displayed initially. This example describes one cropped image; add
-more image objects to navigate among them:
-
-```json
-{
-	"headingReference": "north",
-	"headingConvention": "clockwise-increasing",
-	"transitionPolicy": {
-		"hysteresisDegrees": 2,
-		"horizontalMarginDegrees": 0,
-		"fixedZoomMaxFov": null,
-		"coveragePolicy": "horizontal-and-vertical",
-		"fastPanPolicy": "allow-overshoot",
-		"marginPitchDegrees": 0,
-		"thresholdMode": "overlap-center",
-		"deriveMaxFovFromOverlap": false
-	},
-	"images": [
-		{
-			"id": "front",
-			"name": "Front",
-			"panorama": "../panoramas/front.jpg",
-			"thumbnail": "../panoramas/front-thumb.jpg",
-			"headingDegrees": 0,
-			"hfovDegrees": 150,
-			"panoData": {
-				"fullWidth": 7200,
-				"fullHeight": 3600,
-				"croppedWidth": 3000,
-				"croppedHeight": 1500,
-				"croppedX": 2100,
-				"croppedY": 1050
-			}
-		}
-	]
-}
-```
-
-- `headingReference`: optional description of the shared zero direction, such
-	as `north`. This is a label; changing it does not rotate images.
-- `headingConvention`: optional direction convention. The only supported value
-	is `clockwise-increasing`. When omitted, manifest headings are assumed to use
-	that convention. Other values are rejected.
-- `images`: a nonempty array. With multiple images, list them in increasing
-	circular heading order. Navigation wraps from the last image to the first.
-- `id`: required unique identifier using letters, numbers, hyphens, or underscores.
-- `name`: optional label displayed in the gallery and viewer.
-- `panorama`: required unique URL or path to an equirectangular image.
-- `thumbnail`: optional URL or path for the gallery thumbnail.
-- `headingDegrees`: required heading of the center of the image's usable
-	horizontal coverage, from 0 inclusive to 360 exclusive. Headings share the
-	reference direction and increase in the viewer's yaw direction.
-- `hfovDegrees`: required width of the usable horizontal coverage, in degrees,
-	centered on `headingDegrees`. It must be greater than 0 and no greater than
-	the horizontal extent described by `panoData`.
-- `panoData`: required integer pixel dimensions and offsets. `fullWidth` and
-	`fullHeight` describe the imaginary complete 360-by-180-degree panorama and
-	must have a 2:1 ratio. `croppedWidth` and `croppedHeight` describe the actual
-	image file; `croppedX` and `croppedY` locate it inside the full panorama.
-
-The optional root `transitionPolicy` object controls switching behavior:
-
-```json
-"transitionPolicy": {
-  "hysteresisDegrees": 2,
-  "horizontalMarginDegrees": 0,
-  "fixedZoomMaxFov": null,
-  "coveragePolicy": "horizontal-and-vertical",
-  "fastPanPolicy": "allow-overshoot",
-  "marginPitchDegrees": 0,
-  "thresholdMode": "overlap-center"
-}
-```
-
-- `hysteresisDegrees`: forward/reverse threshold gap. Default `1`.
-- `horizontalMarginDegrees`: fixed margin inside overlap edges. Default `0`.
-- `fixedZoomMaxFov`: optional vertical maximum-FOV limit. `null` uses PSV defaults.
-- `coveragePolicy`: `horizontal-only`, `vertical-only`, `horizontal-and-vertical`,
-  or `allow-gaps`. Default `horizontal-and-vertical`.
-- `fastPanPolicy`: `block-overshoot`, `warn-overshoot`, or `allow-overshoot`.
-  Default `allow-overshoot`.
-- `marginPitchDegrees`: optional pitch tolerance for vertical coverage. Default `0`.
-- `thresholdMode`: `overlap-center` or `overlap-edge`. Default `overlap-center`.
-  Center mode switches near the midpoint of the shared overlap; edge mode keeps
-  switches near the far edge after accounting for viewport margin.
-- `deriveMaxFovFromOverlap`: optional boolean. If `true`, the demo derives maximum
-  vertical FOV from the smallest pairwise overlap. If omitted or `false`, PSV's
-  configured/default `maxFov` is preserved. `fixedZoomMaxFov` takes precedence
-  over derivation. The derived value is based on the
-  smallest pairwise overlap, minus twice `horizontalMarginDegrees`, converted
-  from horizontal FOV to PSV's vertical `maxFov` using the viewport aspect ratio.
-  When omitted, derivation is disabled and PSV's existing default is used.
-  switches near the far edge after accounting for viewport margin.
-
-When `transitionPolicy` is omitted or a field is omitted inside it, the viewer
-uses these defaults for backward compatibility:
-
-| Field                   | Default                   | Accepted values                                          |
-| ----------------------- | ------------------------- | -------------------------------------------------------- |
-| hysteresisDegrees       | `1`                       | non-negative number                                      |
-| horizontalMarginDegrees | `0`                       | non-negative number                                      |
-| fixedZoomMaxFov         | `null`                    | `null`, or vertical FOV greater than 0 and less than 180 |
-| coveragePolicy          | `horizontal-and-vertical` | policy list above                                        |
-| fastPanPolicy           | `allow-overshoot`         | policy list above                                        |
-| marginPitchDegrees      | `0`                       | non-negative number                                      |
-| thresholdMode           | `overlap-center`          | `overlap-center` or `overlap-edge`                       |
-| deriveMaxFovFromOverlap | `false`                   | boolean                                                  |
-
-Numeric fields use degrees. `fixedZoomMaxFov` is a vertical PSV FOV limit, not
-an image or panorama HFOV. `null` preserves the viewer's configured default.
-
-Unknown fields in the root or image objects are ignored by the current loader.
-Recognized fields are validated; invalid values reject the manifest with an
-error. The `debug` object is diagnostic metadata and is not used for switching,
-heading conversion, or zoom limits.
-
-The loader does not convert source headings. Exporters must provide
-`headingDegrees` in clockwise-increasing form before writing the manifest.
-Map yaw and mounting yaw must already be combined and converted as required.
-
-Paths are resolved relative to the JSON file, not the HTML page. For example,
-`../panoramas/front.jpg` in `examples/custom-plugin/gallery.json` refers to
-`examples/panoramas/front.jpg`. Absolute HTTP(S) URLs also work when their
-server permits the viewer to load the images. Use unique panorama paths.
-
-The default JSON uses online 360-degree sample images and labels only 300 degrees
-of each as usable to demonstrate switching; those sample headings and coverage
-are not calibrated measurements. For one complete panorama, provide one image
-with `hfovDegrees: 360`; no switching rules are created. Multiple images with
-360-degree coverage are not supported by this prototype because they have no
-coverage edge from which to calculate a switch.
+The detailed manifest reference, field semantics, transition policy defaults,
+path rules, and runtime validation behavior are documented in
+[SCHEMA.md](SCHEMA.md). The machine-readable contract is
+[gallery.schema.json](gallery.schema.json). The first image in the manifest is
+shown initially; multiple images must be listed in increasing circular heading
+order.
 
 ### Alignment and switching
 
